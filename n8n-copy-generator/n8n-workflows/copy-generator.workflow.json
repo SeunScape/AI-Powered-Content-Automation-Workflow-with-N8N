@@ -1,0 +1,135 @@
+{
+  "name": "Copy Generator",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "generate-copy",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+      "name": "Generate Copy",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [460, 300],
+      "parameters": {
+        "resource": "chat",
+        "operation": "complete",
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o",
+          "mode": "list",
+          "cachedResultName": "gpt-4o"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a professional copywriter. When asked to generate copy, respond ONLY with a raw JSON object — no markdown, no code fences. The object must have exactly three keys: formal, casual, and punchy. Each value should be a single paragraph of marketing copy."
+            },
+            {
+              "role": "user",
+              "content": "=Generate 3 versions of marketing copy for the following product: {{ $json.body.product_name }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-credentials",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "id": "c3d4e5f6-a7b8-9012-cdef-123456789012",
+      "name": "Parse Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\n\n// Support both n8n-simplified and raw OpenAI response formats\nconst rawContent = data.message?.content ?? data.choices?.[0]?.message?.content;\n\nif (!rawContent) {\n  throw new Error('Could not extract content from OpenAI response. Keys found: ' + Object.keys(data).join(', '));\n}\n\n// Strip markdown code fences if the model included them despite the system prompt\nconst cleaned = rawContent\n  .replace(/^```(?:json)?\\n?/, '')\n  .replace(/\\n?```$/, '')\n  .trim();\n\nlet parsed;\ntry {\n  parsed = JSON.parse(cleaned);\n} catch (e) {\n  throw new Error('Failed to parse OpenAI response as JSON: ' + cleaned);\n}\n\nif (!parsed.formal || !parsed.casual || !parsed.punchy) {\n  throw new Error('Response JSON is missing one or more required keys (formal, casual, punchy).');\n}\n\nconst productName = $('Webhook').first().json.body.product_name;\n\nreturn [\n  {\n    json: {\n      product_name: productName,\n      formal: parsed.formal,\n      casual: parsed.casual,\n      punchy: parsed.punchy\n    }\n  }\n];"
+      }
+    },
+    {
+      "id": "d4e5f6a7-b8c9-0123-defa-234567890123",
+      "name": "Write Copy File",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300],
+      "parameters": {
+        "jsCode": "const fs = require('fs');\nconst path = require('path');\n\nconst { product_name, formal, casual, punchy } = $input.first().json;\n\nconst slug = product_name.toLowerCase().trim()\n  .replace(/[^\\w\\s-]/g, '')\n  .replace(/[\\s_]+/g, '-')\n  .replace(/-+/g, '-');\n\nconst docsDir = '/home/rix/Desktop/n8n/n8n-copy-generator/docs';\nconst filePath = path.join(docsDir, `${slug}.md`);\n\nconst content = `# ${product_name}\\n\\n## Formal\\n\\n${formal}\\n\\n## Casual\\n\\n${casual}\\n\\n## Punchy\\n\\n${punchy}\\n`;\n\nfs.writeFileSync(filePath, content, 'utf8');\n\nreturn [{ json: { product_name, slug, file: `docs/${slug}.md` } }];"
+      }
+    },
+    {
+      "id": "e5f6a7b8-c9d0-1234-efab-345678901234",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1120, 300],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { success: true, product: $('Parse Response').first().json.product_name, file: 'docs/' + $('Parse Response').first().json.product_name.toLowerCase().replace(/[^\\w\\s-]/g, '').replace(/[\\s_]+/g, '-') + '.md' } }}"
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Generate Copy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Copy": {
+      "main": [
+        [
+          {
+            "node": "Parse Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Response": {
+      "main": [
+        [
+          {
+            "node": "Write Copy File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Copy File": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
